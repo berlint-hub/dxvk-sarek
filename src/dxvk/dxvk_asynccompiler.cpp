@@ -29,8 +29,19 @@ namespace dxvk {
 
     m_compilerThreads.reserve(numWorkers);
 
-    for (uint32_t i = 0; i < numWorkers; i++)
-      m_compilerThreads.emplace_back([this] { this->runCompilerThread(); });
+    // The first worker waits for a thread like any other; a further one that
+    // cannot be created at once is not waited for, and the workers that are
+    // there take the jobs (a Switch program has 96 threads).
+    for (uint32_t i = 0; i < numWorkers; i++) {
+      try {
+        m_compilerThreads.push_back(dxvk::thread::withRetry([this] { this->runCompilerThread(); }, i ? 0u : 120000u));
+      } catch (const DxvkError&) {
+        if (!i)
+          throw;
+        Logger::warn(str::format("DXVK: Only ", i, " of ", numWorkers, " async compiler threads could be created"));
+        break;
+      }
+    }
   }
 
 

@@ -36,18 +36,26 @@ namespace dxvk {
    * around Windows thread functions so that the rest of code just has to use
    * dxvk::thread class instead of std::thread.
    */
+  /**
+   * \brief Creates a thread, trying again while none can be created
+   *
+   * On the Nintendo Switch (Autorun) a program has 96 threads, and a game
+   * near the limit has none to spare for a moment. Tries for up to
+   * \c retryMs milliseconds, waiting a little longer each time and saying
+   * so in the log every 5 seconds, before it gives up.
+   */
+  HANDLE createThreadRetrying(LPTHREAD_START_ROUTINE proc, void* arg, uint32_t retryMs);
+
   class ThreadFn : public RcObject {
     using Proc = std::function<void()>;
   public:
 
-    ThreadFn(Proc&& proc)
+    ThreadFn(Proc&& proc, uint32_t retryMs)
     : m_proc(std::move(proc)) {
       // Reference for the thread function
       this->incRef();
 
-      m_handle = ::CreateThread(nullptr, 0x100000,
-        ThreadFn::threadProc, this, STACK_SIZE_PARAM_IS_A_RESERVATION,
-        nullptr);
+      m_handle = createThreadRetrying(ThreadFn::threadProc, this, retryMs);
 
       if (m_handle == nullptr)
         throw DxvkError("Failed to create thread");
@@ -110,8 +118,15 @@ namespace dxvk {
 
     thread() { }
 
-    explicit thread(std::function<void()>&& func)
-    : m_thread(new ThreadFn(std::move(func))) { }
+    explicit thread(std::function<void()>&& func, uint32_t retryMs = 120000)
+    : m_thread(new ThreadFn(std::move(func), retryMs)) { }
+
+    /**
+     * \brief A thread tried for \c retryMs milliseconds at most
+     */
+    static thread withRetry(std::function<void()>&& func, uint32_t retryMs) {
+      return thread(std::move(func), retryMs);
+    }
 
     thread(thread&& other)
     : m_thread(std::move(other.m_thread)) { }
@@ -341,6 +356,16 @@ namespace dxvk {
   class thread : public std::thread {
   public:
     using std::thread::thread;
+
+    thread() = default;
+
+    thread(std::thread&& other)
+    : std::thread(std::move(other)) { }
+
+    static thread withRetry(std::function<void()>&& func, uint32_t retryMs) {
+      (void)retryMs;
+      return thread(std::thread(std::move(func)));
+    }
 
     void set_priority(ThreadPriority priority) {
       ::sched_param param = {};

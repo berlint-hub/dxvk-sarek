@@ -1,9 +1,41 @@
 #include "thread.h"
 #include "util_likely.h"
+#include "util_string.h"
+#include "./log/log.h"
 
+#include <algorithm>
 #include <atomic>
 
 #ifdef _WIN32
+
+namespace dxvk {
+
+  HANDLE createThreadRetrying(LPTHREAD_START_ROUTINE proc, void* arg, uint32_t retryMs) {
+    DWORD start = ::GetTickCount();
+    DWORD pause = 10;
+    DWORD noted = 0;
+    HANDLE handle;
+
+    while (!(handle = ::CreateThread(nullptr, 0x100000, proc, arg,
+        STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr))) {
+      DWORD waited = ::GetTickCount() - start;
+
+      if (waited >= retryMs)
+        break;
+
+      if (!noted || waited - noted >= 5000) {
+        Logger::warn(str::format("DXVK: No thread could be created for ", waited, " ms, trying again"));
+        noted = waited ? waited : 1;
+      }
+
+      ::Sleep(pause);
+      pause = std::min<DWORD>(pause * 2, 1000);
+    }
+
+    return handle;
+  }
+
+}
 
 namespace dxvk::this_thread {
 
